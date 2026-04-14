@@ -254,6 +254,9 @@ fn create_filesystem_args(
         .into_iter()
         .map(AbsolutePathBuf::into_path_buf)
         .collect::<Vec<_>>();
+    // Bubblewrap can only mask concrete paths. Expand unreadable glob patterns
+    // to the existing matches we can see before constructing the mount overlay;
+    // core tool helpers still evaluate the original patterns directly at read time.
     unreadable_roots.extend(expand_unreadable_globs_with_ripgrep(
         &unreadable_globs,
         cwd,
@@ -461,6 +464,9 @@ fn expand_unreadable_globs_with_ripgrep(
         return Ok(Vec::new());
     }
 
+    // Group each pattern by the static path prefix before its first glob
+    // metacharacter. That keeps scans narrow, avoids searching from `/`, and
+    // lets one `rg --files` call handle all patterns under the same root.
     let mut patterns_by_search_root: BTreeMap<PathBuf, Vec<String>> = BTreeMap::new();
     for pattern in patterns {
         if let Some((search_root, glob)) = split_pattern_for_ripgrep(pattern, cwd)
@@ -473,6 +479,9 @@ fn expand_unreadable_globs_with_ripgrep(
         }
     }
 
+    // Record both the logical match and any canonical symlink target. The bwrap
+    // overlay needs the resolved target to prevent a readable symlink path from
+    // bypassing an unreadable glob match.
     let mut expanded_paths = BTreeSet::new();
     for (search_root, globs) in patterns_by_search_root {
         for path in ripgrep_files(&search_root, &globs, max_depth)? {
@@ -496,6 +505,10 @@ fn expand_unreadable_globs_with_ripgrep(
 }
 
 fn split_pattern_for_ripgrep(pattern: &str, cwd: &Path) -> Option<(PathBuf, String)> {
+    // Resolve relative patterns once, then split at the first glob
+    // metacharacter. The prefix becomes the search root and the suffix stays as
+    // the ripgrep glob. Root-level glob scans are intentionally skipped because
+    // they are too broad for startup-time sandbox construction.
     let absolute_pattern = AbsolutePathBuf::resolve_path_against_base(pattern, cwd);
     let pattern = absolute_pattern.to_string_lossy();
     let first_glob_index = pattern
@@ -520,6 +533,8 @@ fn split_pattern_for_ripgrep(pattern: &str, cwd: &Path) -> Option<(PathBuf, Stri
 }
 
 fn escape_unclosed_glob_classes(glob: &str) -> String {
+    // The filesystem policy accepts an unclosed `[` as a literal. Ripgrep treats
+    // that as invalid glob syntax, so escape only the unclosed class opener.
     let mut escaped = String::with_capacity(glob.len());
     let mut chars = glob.chars();
 
@@ -557,6 +572,9 @@ fn ripgrep_files(
     globs: &[String],
     max_depth: Option<usize>,
 ) -> Result<Vec<PathBuf>> {
+    // Use `rg --files` rather than shell expansion so dotfiles and ignored files
+    // are still considered. A status 1 with no stderr is ripgrep's "no matches"
+    // case, not a sandbox construction error.
     let mut command = Command::new("rg");
     command
         .arg("--files")
@@ -609,6 +627,9 @@ fn path_depth(path: &Path) -> usize {
 }
 
 fn canonical_target_if_symlinked_path(path: &Path) -> Option<PathBuf> {
+    // Return the fully resolved target only when some path component is a
+    // symlink. Callers use this to bind/mask the real filesystem location while
+    // leaving ordinary paths in their logical form.
     let mut current = PathBuf::new();
     for component in path.components() {
         use std::path::Component;
@@ -811,6 +832,9 @@ fn canonical_target_for_symlink_in_path(
     target_path: &Path,
     allowed_write_paths: &[PathBuf],
 ) -> Option<PathBuf> {
+    // Only follow symlinks that are themselves under writable roots. Those are
+    // the symlinks a sandboxed process can mutate, so resolving them closes the
+    // practical bypass without canonicalizing every read-only mount target.
     let mut current = PathBuf::new();
 
     for component in target_path.components() {

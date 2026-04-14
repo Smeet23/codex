@@ -144,6 +144,9 @@ fn compile_filesystem_permission(
                     Some(_) => false,
                 };
                 if has_glob && can_compile_as_pattern {
+                    // Scoped glob syntax is a first-class filesystem policy
+                    // pattern entry. Literal scoped paths continue through the
+                    // exact-path parser so existing path semantics stay intact.
                     let entry = FileSystemSandboxEntry {
                         path: FileSystemPath::Pattern {
                             pattern: compile_scoped_filesystem_pattern(
@@ -221,6 +224,9 @@ fn compile_scoped_filesystem_pattern(
     access: FileSystemAccessMode,
     cwd: &Path,
 ) -> io::Result<String> {
+    // Pattern entries currently mean deny-read only. Supporting broader access
+    // modes here would imply glob-based read/write allow semantics that the
+    // sandbox policy does not express yet.
     if access != FileSystemAccessMode::None {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,

@@ -173,11 +173,16 @@ impl ReadDenyMatcher {
             return None;
         }
 
+        // Exact roots are stored as all meaningful path spellings we can derive
+        // cheaply. This lets direct tool checks catch both a symlink path and
+        // its canonical target without changing the policy entries themselves.
         let denied_candidates = file_system_sandbox_policy
             .get_unreadable_roots_with_cwd(cwd)
             .into_iter()
             .map(|path| normalized_and_canonical_candidates(path.as_path()))
             .collect();
+        // Pattern entries stay as policy-level globs. They are matched at read
+        // time here instead of being snapshotted to startup filesystem state.
         let mut invalid_pattern = false;
         let deny_read_matchers = file_system_sandbox_policy
             .get_unreadable_globs_with_cwd(cwd)
@@ -200,9 +205,14 @@ impl ReadDenyMatcher {
     /// Returns whether `path` is denied by the policy used to build this matcher.
     pub fn is_read_denied(&self, path: &Path) -> bool {
         if self.invalid_pattern {
+            // Direct tool reads fail closed on malformed deny patterns. Silent
+            // allow would turn a config typo into a policy bypass.
             return true;
         }
 
+        // Check exact roots against each candidate spelling before evaluating
+        // glob matchers. Exact entries are subtree denies; glob entries match
+        // according to the pattern compiler's path-separator rules.
         let path_candidates = normalized_and_canonical_candidates(path);
         if self.denied_candidates.iter().any(|denied_candidates| {
             path_candidates.iter().any(|candidate| {
@@ -1152,6 +1162,9 @@ fn absolute_root_path_for_cwd(cwd: &AbsolutePathBuf) -> AbsolutePathBuf {
 }
 
 fn normalized_and_canonical_candidates(path: &Path) -> Vec<PathBuf> {
+    // Compare the lexical absolute form plus the canonical target when it
+    // exists. Missing paths still need the lexical candidate so future-created
+    // denied paths remain blocked by direct tool checks.
     let mut candidates = Vec::new();
 
     if let Ok(normalized) = AbsolutePathBuf::from_absolute_path(path) {
@@ -1176,6 +1189,8 @@ fn push_unique(candidates: &mut Vec<PathBuf>, candidate: PathBuf) {
 }
 
 fn build_glob_matcher(pattern: &str) -> Option<GlobMatcher> {
+    // Keep `*` and `?` within a single path component and preserve an unclosed
+    // `[` as a literal so matcher behavior stays aligned with config parsing.
     GlobBuilder::new(pattern)
         .literal_separator(true)
         .allow_unclosed_class(true)
