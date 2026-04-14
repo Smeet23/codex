@@ -24,6 +24,7 @@ use chrono::Utc;
 use codex_analytics::AnalyticsEventsClient;
 use codex_app_server_protocol::Account;
 use codex_app_server_protocol::AccountLoginCompletedNotification;
+use codex_app_server_protocol::AccountMetadata;
 use codex_app_server_protocol::AccountUpdatedNotification;
 use codex_app_server_protocol::AppInfo;
 use codex_app_server_protocol::AppsListParams;
@@ -60,6 +61,7 @@ use codex_app_server_protocol::FuzzyFileSearchSessionStopParams;
 use codex_app_server_protocol::FuzzyFileSearchSessionStopResponse;
 use codex_app_server_protocol::FuzzyFileSearchSessionUpdateParams;
 use codex_app_server_protocol::FuzzyFileSearchSessionUpdateResponse;
+use codex_app_server_protocol::GetAccountMetadataResponse;
 use codex_app_server_protocol::GetAccountParams;
 use codex_app_server_protocol::GetAccountRateLimitsResponse;
 use codex_app_server_protocol::GetAccountResponse;
@@ -1070,6 +1072,13 @@ impl CodexMessageProcessor {
                 self.get_account(to_connection_request_id(request_id), params)
                     .await;
             }
+            ClientRequest::GetAccountMetadata {
+                request_id,
+                params: _,
+            } => {
+                self.get_account_metadata(to_connection_request_id(request_id))
+                    .await;
+            }
             ClientRequest::GitDiffToRemote { request_id, params } => {
                 self.git_diff_to_origin(to_connection_request_id(request_id), params.cwd)
                     .await;
@@ -1800,124 +1809,14 @@ impl CodexMessageProcessor {
         let account = match self.auth_manager.auth_cached() {
             Some(auth) => match auth.auth_mode() {
                 CoreAuthMode::ApiKey => Some(Account::ApiKey {}),
-                CoreAuthMode::Chatgpt => {
+                CoreAuthMode::Chatgpt | CoreAuthMode::ChatgptAuthTokens => {
                     let email = auth.get_account_email();
                     let plan_type = auth.account_plan_type();
-                    let account_id = auth.get_account_id();
-                    let chatgpt_user_id = auth.get_chatgpt_user_id();
 
                     match (email, plan_type) {
                         (Some(email), Some(plan_type)) => {
-                            let (account_display_name, account_group_names) = if auth
-                                .is_external_chatgpt_tokens()
-                            {
-                                (None, None)
-                            } else {
-                                match BackendClient::from_auth(
-                                    self.config.chatgpt_base_url.clone(),
-                                    &auth,
-                                ) {
-                                    Ok(client) => {
-                                        let account_display_name = match tokio::time::timeout(
-                                            ACCOUNT_METADATA_FETCH_TIMEOUT,
-                                            client.get_current_account_display_name(),
-                                        )
-                                        .await
-                                        {
-                                            Ok(Ok(name)) => name,
-                                            Ok(Err(err)) => {
-                                                tracing::debug!(
-                                                    "failed to fetch ChatGPT account display name: {err}"
-                                                );
-                                                None
-                                            }
-                                            Err(err) => {
-                                                tracing::debug!(
-                                                    "timed out fetching ChatGPT account display name: {err}"
-                                                );
-                                                None
-                                            }
-                                        };
-                                        let account_group_names = if account_display_name.is_some()
-                                        {
-                                            match (
-                                                account_id.as_deref(),
-                                                chatgpt_user_id.as_deref(),
-                                            ) {
-                                                (Some(account_id), Some(chatgpt_user_id)) => {
-                                                    match tokio::time::timeout(
-                                                        ACCOUNT_METADATA_FETCH_TIMEOUT,
-                                                        client.get_current_account_group_names(
-                                                            account_id,
-                                                            chatgpt_user_id,
-                                                        ),
-                                                    )
-                                                    .await
-                                                    {
-                                                        Ok(Ok(names)) => names,
-                                                        Ok(Err(err)) => {
-                                                            tracing::debug!(
-                                                                "failed to fetch ChatGPT account groups: {err}"
-                                                            );
-                                                            None
-                                                        }
-                                                        Err(err) => {
-                                                            tracing::debug!(
-                                                                "timed out fetching ChatGPT account groups: {err}"
-                                                            );
-                                                            None
-                                                        }
-                                                    }
-                                                }
-                                                _ => None,
-                                            }
-                                        } else {
-                                            None
-                                        };
-                                        (account_display_name, account_group_names)
-                                    }
-                                    Err(err) => {
-                                        tracing::debug!(
-                                            "failed to create ChatGPT backend client for account display name: {err}"
-                                        );
-                                        (None, None)
-                                    }
-                                }
-                            };
-                            Some(Account::Chatgpt {
-                                email,
-                                plan_type,
-                                account_id,
-                                account_display_name,
-                                account_group_names,
-                            })
+                            Some(Account::Chatgpt { email, plan_type })
                         }
-                        _ => {
-                            let error = JSONRPCErrorError {
-                                code: INVALID_REQUEST_ERROR_CODE,
-                                message:
-                                    "email and plan type are required for chatgpt authentication"
-                                        .to_string(),
-                                data: None,
-                            };
-                            self.outgoing.send_error(request_id, error).await;
-                            return;
-                        }
-                    }
-                }
-                CoreAuthMode::ChatgptAuthTokens => {
-                    let email = auth.get_account_email();
-                    let plan_type = auth.account_plan_type();
-                    let account_id = auth.get_account_id();
-
-                    match (email, plan_type) {
-                        (Some(email), Some(plan_type)) => Some(Account::Chatgpt {
-                            email,
-                            plan_type,
-                            account_id,
-                            account_display_name: None,
-                            account_group_names: None,
-                        }),
                         _ => {
                             let error = JSONRPCErrorError {
                                 code: INVALID_REQUEST_ERROR_CODE,
@@ -1939,6 +1838,117 @@ impl CodexMessageProcessor {
             account,
             requires_openai_auth,
         };
+        self.outgoing.send_response(request_id, response).await;
+    }
+
+    async fn get_account_metadata(&self, request_id: ConnectionRequestId) {
+        let requires_openai_auth = self.config.model_provider.requires_openai_auth;
+        if !requires_openai_auth {
+            let response = GetAccountMetadataResponse {
+                account_metadata: None,
+            };
+            self.outgoing.send_response(request_id, response).await;
+            return;
+        }
+
+        let account_metadata = match self.auth_manager.auth_cached() {
+            Some(auth) => match auth.auth_mode() {
+                CoreAuthMode::ApiKey => None,
+                CoreAuthMode::Chatgpt | CoreAuthMode::ChatgptAuthTokens => {
+                    let account_id = auth.get_account_id();
+                    if auth.is_external_chatgpt_tokens() {
+                        account_id.map(|account_id| AccountMetadata {
+                            account_id: Some(account_id),
+                            account_display_name: None,
+                            account_group_names: None,
+                        })
+                    } else {
+                        match BackendClient::from_auth(self.config.chatgpt_base_url.clone(), &auth)
+                        {
+                            Ok(client) => {
+                                let account_display_name = match tokio::time::timeout(
+                                    ACCOUNT_METADATA_FETCH_TIMEOUT,
+                                    client.get_current_account_display_name(),
+                                )
+                                .await
+                                {
+                                    Ok(Ok(name)) => name,
+                                    Ok(Err(err)) => {
+                                        tracing::debug!(
+                                            "failed to fetch ChatGPT account display name: {err}"
+                                        );
+                                        None
+                                    }
+                                    Err(err) => {
+                                        tracing::debug!(
+                                            "timed out fetching ChatGPT account display name: {err}"
+                                        );
+                                        None
+                                    }
+                                };
+                                let account_group_names = if account_display_name.is_some() {
+                                    match (
+                                        account_id.as_deref(),
+                                        auth.get_chatgpt_user_id().as_deref(),
+                                    ) {
+                                        (Some(account_id), Some(chatgpt_user_id)) => {
+                                            match tokio::time::timeout(
+                                                ACCOUNT_METADATA_FETCH_TIMEOUT,
+                                                client.get_current_account_group_names(
+                                                    account_id,
+                                                    chatgpt_user_id,
+                                                ),
+                                            )
+                                            .await
+                                            {
+                                                Ok(Ok(names)) => names,
+                                                Ok(Err(err)) => {
+                                                    tracing::debug!(
+                                                        "failed to fetch ChatGPT account groups: {err}"
+                                                    );
+                                                    None
+                                                }
+                                                Err(err) => {
+                                                    tracing::debug!(
+                                                        "timed out fetching ChatGPT account groups: {err}"
+                                                    );
+                                                    None
+                                                }
+                                            }
+                                        }
+                                        _ => None,
+                                    }
+                                } else {
+                                    None
+                                };
+                                let metadata = AccountMetadata {
+                                    account_id,
+                                    account_display_name,
+                                    account_group_names,
+                                };
+                                (metadata.account_id.is_some()
+                                    || metadata.account_display_name.is_some()
+                                    || metadata.account_group_names.is_some())
+                                .then_some(metadata)
+                            }
+                            Err(err) => {
+                                tracing::debug!(
+                                    "failed to create ChatGPT backend client for account metadata: {err}"
+                                );
+                                account_id.map(|account_id| AccountMetadata {
+                                    account_id: Some(account_id),
+                                    account_display_name: None,
+                                    account_group_names: None,
+                                })
+                            }
+                        }
+                    }
+                }
+            },
+            None => None,
+        };
+
+        let response = GetAccountMetadataResponse { account_metadata };
         self.outgoing.send_response(request_id, response).await;
     }
 

@@ -1,0 +1,45 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "AccountMetadata": {
+      "properties": {
+        "accountDisplayName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "accountGroupNames": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "accountId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  "properties": {
+    "accountMetadata": {
+      "anyOf": [
+        {
+          "$ref": "#/definitions/AccountMetadata"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "title": "GetAccountMetadataResponse",
+  "type": "object"
+}

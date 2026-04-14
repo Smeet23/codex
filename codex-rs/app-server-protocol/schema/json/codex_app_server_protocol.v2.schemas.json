@@ -25,27 +25,6 @@
         },
         {
           "properties": {
-            "accountDisplayName": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "accountGroupNames": {
-              "items": {
-                "type": "string"
-              },
-              "type": [
-                "array",
-                "null"
-              ]
-            },
-            "accountId": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
             "email": {
               "type": "string"
             },
@@ -93,6 +72,32 @@
         "success"
       ],
       "title": "AccountLoginCompletedNotification",
+      "type": "object"
+    },
+    "AccountMetadata": {
+      "properties": {
+        "accountDisplayName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "accountGroupNames": {
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "accountId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
       "type": "object"
     },
     "AccountRateLimitsUpdatedNotification": {
@@ -2284,6 +2289,29 @@
             "params"
           ],
           "title": "Account/readRequest",
+          "type": "object"
+        },
+        {
+          "properties": {
+            "id": {
+              "$ref": "#/definitions/RequestId"
+            },
+            "method": {
+              "enum": [
+                "account/metadata/read"
+              ],
+              "title": "Account/metadata/readRequestMethod",
+              "type": "string"
+            },
+            "params": {
+              "type": "null"
+            }
+          },
+          "required": [
+            "id",
+            "method"
+          ],
+          "title": "Account/metadata/readRequest",
           "type": "object"
         },
         {
@@ -4806,6 +4834,23 @@
         "sessionId"
       ],
       "title": "FuzzyFileSearchSessionUpdatedNotification",
+      "type": "object"
+    },
+    "GetAccountMetadataResponse": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+        "accountMetadata": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/AccountMetadata"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "title": "GetAccountMetadataResponse",
       "type": "object"
     },
     "GetAccountParams": {

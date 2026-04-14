@@ -5088,6 +5088,29 @@
         },
         "method": {
           "enum": [
+            "account/metadata/read"
+          ],
+          "title": "Account/metadata/readRequestMethod",
+          "type": "string"
+        },
+        "params": {
+          "type": "null"
+        }
+      },
+      "required": [
+        "id",
+        "method"
+      ],
+      "title": "Account/metadata/readRequest",
+      "type": "object"
+    },
+    {
+      "properties": {
+        "id": {
+          "$ref": "#/definitions/RequestId"
+        },
+        "method": {
+          "enum": [
             "fuzzyFileSearch"
           ],
           "title": "FuzzyFileSearchRequestMethod",

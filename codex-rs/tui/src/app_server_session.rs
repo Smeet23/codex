@@ -10,10 +10,12 @@ use codex_app_server_client::AppServerEvent;
 use codex_app_server_client::AppServerRequestHandle;
 use codex_app_server_client::TypedRequestError;
 use codex_app_server_protocol::Account;
+use codex_app_server_protocol::AccountMetadata;
 use codex_app_server_protocol::AuthMode;
 use codex_app_server_protocol::ClientRequest;
 use codex_app_server_protocol::ConfigBatchWriteParams;
 use codex_app_server_protocol::ConfigWriteResponse;
+use codex_app_server_protocol::GetAccountMetadataResponse;
 use codex_app_server_protocol::GetAccountParams;
 use codex_app_server_protocol::GetAccountRateLimitsResponse;
 use codex_app_server_protocol::GetAccountResponse;
@@ -92,6 +94,7 @@ use color_eyre::eyre::Result;
 use color_eyre::eyre::WrapErr;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use uuid::Uuid;
 
 /// Data collected during the TUI bootstrap phase that the main event loop
 /// needs to configure the UI, telemetry, and initial rate-limit prefetch.
@@ -184,6 +187,17 @@ impl AppServerSession {
 
     pub(crate) async fn bootstrap(&mut self, config: &Config) -> Result<AppServerBootstrap> {
         let account = self.read_account().await?;
+        let account_metadata = if matches!(&account.account, Some(Account::Chatgpt { .. })) {
+            match self.read_account_metadata().await {
+                Ok(response) => response.account_metadata,
+                Err(err) => {
+                    tracing::debug!("account/metadata/read failed during TUI bootstrap: {err}");
+                    None
+                }
+            }
+        } else {
+            None
+        };
         let model_request_id = self.next_request_id();
         let models: ModelListResponse = self
             .client
@@ -217,7 +231,7 @@ impl AppServerSession {
         let (
             account_email,
             auth_mode,
-            status_account_display,
+            base_status_account_display,
             plan_type,
             feedback_audience,
             has_chatgpt_account,
@@ -230,13 +244,7 @@ impl AppServerSession {
                 FeedbackAudience::External,
                 false,
             ),
-            Some(Account::Chatgpt {
-                email,
-                plan_type,
-                account_display_name,
-                account_group_names,
-                ..
-            }) => {
+            Some(Account::Chatgpt { email, plan_type }) => {
                 let feedback_audience = if email.ends_with("@openai.com") {
                     FeedbackAudience::OpenAiEmployee
                 } else {
@@ -248,8 +256,8 @@ impl AppServerSession {
                     Some(StatusAccountDisplay::ChatGpt {
                         email: Some(email),
                         plan: Some(plan_type_display_name(plan_type)),
-                        account_display_name,
-                        account_group_names,
+                        account_display_name: None,
+                        account_group_names: None,
                     }),
                     Some(plan_type),
                     feedback_audience,
@@ -258,6 +266,8 @@ impl AppServerSession {
             }
             None => (None, None, None, None, FeedbackAudience::External, false),
         };
+        let status_account_display =
+            merge_account_metadata(base_status_account_display, account_metadata);
         Ok(AppServerBootstrap {
             account_email,
             auth_mode,
@@ -286,6 +296,10 @@ impl AppServerSession {
             })
             .await
             .wrap_err("account/read failed during TUI bootstrap")
+    }
+
+    pub(crate) async fn read_account_metadata(&mut self) -> Result<GetAccountMetadataResponse> {
+        read_account_metadata(self.request_handle()).await
     }
 
     pub(crate) async fn next_event(&mut self) -> Option<AppServerEvent> {
@@ -785,6 +799,41 @@ pub(crate) fn status_account_display_from_auth_mode(
         }
         None => None,
     }
+}
+
+pub(crate) fn merge_account_metadata(
+    status_account_display: Option<StatusAccountDisplay>,
+    account_metadata: Option<AccountMetadata>,
+) -> Option<StatusAccountDisplay> {
+    match (status_account_display, account_metadata) {
+        (
+            Some(StatusAccountDisplay::ChatGpt { email, plan, .. }),
+            Some(AccountMetadata {
+                account_display_name,
+                account_group_names,
+                ..
+            }),
+        ) => Some(StatusAccountDisplay::ChatGpt {
+            email,
+            plan,
+            account_display_name,
+            account_group_names,
+        }),
+        (status_account_display, _) => status_account_display,
+    }
+}
+
+pub(crate) async fn read_account_metadata(
+    request_handle: AppServerRequestHandle,
+) -> Result<GetAccountMetadataResponse> {
+    let request_id = RequestId::String(format!("account-metadata-{}", Uuid::new_v4()));
+    request_handle
+        .request_typed(ClientRequest::GetAccountMetadata {
+            request_id,
+            params: None,
+        })
+        .await
+        .wrap_err("account/metadata/read failed in TUI")
 }
 
 fn model_preset_from_api_model(model: ApiModel) -> ModelPreset {

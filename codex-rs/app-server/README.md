@@ -1426,14 +1426,33 @@ Response examples:
 { "id": 1, "result": { "account": null, "requiresOpenaiAuth": false } } // No OpenAI auth needed (e.g., OSS/local models)
 { "id": 1, "result": { "account": null, "requiresOpenaiAuth": true } }  // OpenAI auth required (typical for OpenAI-hosted models)
 { "id": 1, "result": { "account": { "type": "apiKey" }, "requiresOpenaiAuth": true } }
-{ "id": 1, "result": { "account": { "type": "chatgpt", "email": "user@example.com", "planType": "pro", "accountId": "org_abc123", "accountDisplayName": "Acme Corp", "accountGroupNames": ["Engineering"] }, "requiresOpenaiAuth": true } }
+{ "id": 1, "result": { "account": { "type": "chatgpt", "email": "user@example.com", "planType": "pro" }, "requiresOpenaiAuth": true } }
 ```
 
 Field notes:
 
 - `refreshToken` (bool): set `true` to force a token refresh.
 - `requiresOpenaiAuth` reflects the active provider; when `false`, Codex can run without OpenAI credentials.
-- ChatGPT accounts may include `accountId`, `accountDisplayName`, and `accountGroupNames`; all are nullable.
+
+### 1b) Read account metadata
+
+Request:
+
+```json
+{ "method": "account/metadata/read", "id": 2 }
+```
+
+Response examples:
+
+```json
+{ "id": 2, "result": { "accountMetadata": null } }
+{ "id": 2, "result": { "accountMetadata": { "accountId": "org_abc123", "accountDisplayName": "Acme Corp", "accountGroupNames": ["Engineering"] } } }
+```
+
+Field notes:
+
+- `accountMetadata` is best-effort and may be `null`.
+- `accountDisplayName` and `accountGroupNames` are intended for display-oriented surfaces such as the TUI startup/status header.
 
 ### 2) Log in with an API key
 

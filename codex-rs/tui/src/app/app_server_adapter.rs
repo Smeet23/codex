@@ -15,6 +15,8 @@ use super::App;
 use crate::app_event::AppEvent;
 use crate::app_server_session::AppServerSession;
 use crate::app_server_session::app_server_rate_limit_snapshot_to_core;
+use crate::app_server_session::merge_account_metadata;
+use crate::app_server_session::read_account_metadata;
 use crate::app_server_session::status_account_display_from_auth_mode;
 #[cfg(test)]
 use crate::exec_command::split_command_string;
@@ -153,7 +155,7 @@ impl App {
 
     async fn handle_server_notification_event(
         &mut self,
-        _app_server_client: &AppServerSession,
+        app_server_client: &AppServerSession,
         notification: ServerNotification,
     ) {
         match &notification {
@@ -171,10 +173,29 @@ impl App {
                 return;
             }
             ServerNotification::AccountUpdated(notification) => {
+                let account_metadata = if matches!(
+                    notification.auth_mode,
+                    Some(AuthMode::Chatgpt) | Some(AuthMode::ChatgptAuthTokens)
+                ) {
+                    match read_account_metadata(app_server_client.request_handle()).await {
+                        Ok(response) => response.account_metadata,
+                        Err(err) => {
+                            tracing::debug!(
+                                "account/metadata/read failed after account update: {err}"
+                            );
+                            None
+                        }
+                    }
+                } else {
+                    None
+                };
                 self.chat_widget.update_account_state(
-                    status_account_display_from_auth_mode(
-                        notification.auth_mode,
-                        notification.plan_type,
+                    merge_account_metadata(
+                        status_account_display_from_auth_mode(
+                            notification.auth_mode,
+                            notification.plan_type,
+                        ),
+                        account_metadata,
                     ),
                     notification.plan_type,
                     matches!(
