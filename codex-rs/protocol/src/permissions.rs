@@ -221,7 +221,7 @@ impl FileSystemSandboxPolicy {
             })
     }
 
-    fn has_explicit_deny_entries(&self) -> bool {
+    pub fn has_denied_read_restrictions(&self) -> bool {
         matches!(self.kind, FileSystemSandboxKind::Restricted)
             && self
                 .entries
@@ -229,11 +229,7 @@ impl FileSystemSandboxPolicy {
                 .any(|entry| entry.access == FileSystemAccessMode::None)
     }
 
-    pub fn has_denied_read_restrictions(&self) -> bool {
-        self.has_explicit_deny_entries()
-    }
-
-    pub fn from_legacy_sandbox_policy_preserving_read_denies(
+    pub fn from_legacy_sandbox_policy_preserving_deny_entries(
         sandbox_policy: &SandboxPolicy,
         cwd: &Path,
         existing: &Self,
@@ -351,7 +347,7 @@ impl FileSystemSandboxPolicy {
             FileSystemSandboxKind::Unrestricted | FileSystemSandboxKind::ExternalSandbox => true,
             FileSystemSandboxKind::Restricted => {
                 self.has_root_access(FileSystemAccessMode::can_read)
-                    && !self.has_explicit_deny_entries()
+                    && !self.has_denied_read_restrictions()
             }
         }
     }
@@ -2141,7 +2137,7 @@ mod tests {
             access: FileSystemAccessMode::None,
         }]);
 
-        let rebuilt = FileSystemSandboxPolicy::from_legacy_sandbox_policy_preserving_read_denies(
+        let rebuilt = FileSystemSandboxPolicy::from_legacy_sandbox_policy_preserving_deny_entries(
             &SandboxPolicy::new_workspace_write_policy(),
             Path::new("/tmp/workspace"),
             &existing,

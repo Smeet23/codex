@@ -171,7 +171,7 @@ fn create_bwrap_flags(
     let BwrapArgs {
         args: filesystem_args,
         preserved_files,
-    } = create_filesystem_args_with_pattern_depth(
+    } = create_filesystem_args(
         file_system_sandbox_policy,
         sandbox_policy_cwd,
         options.unreadable_glob_scan_max_depth,
@@ -226,17 +226,6 @@ fn create_bwrap_flags(
 /// 6. Nested unreadable carveouts under a writable root are masked after that
 ///    root is bound, and unrelated unreadable roots are masked afterward.
 fn create_filesystem_args(
-    file_system_sandbox_policy: &FileSystemSandboxPolicy,
-    cwd: &Path,
-) -> Result<BwrapArgs> {
-    create_filesystem_args_with_pattern_depth(
-        file_system_sandbox_policy,
-        cwd,
-        /*unreadable_glob_scan_max_depth*/ None,
-    )
-}
-
-fn create_filesystem_args_with_pattern_depth(
     file_system_sandbox_policy: &FileSystemSandboxPolicy,
     cwd: &Path,
     unreadable_glob_scan_max_depth: Option<usize>,
@@ -1062,7 +1051,7 @@ mod tests {
             },
         ]);
 
-        let args = create_filesystem_args(&policy, temp_dir.path()).expect("filesystem args");
+        let args = create_filesystem_args(&policy, temp_dir.path(), None).expect("filesystem args");
 
         assert!(args.args.windows(3).any(|window| {
             window == ["--bind", real_root_str.as_str(), real_root_str.as_str()]
@@ -1105,7 +1094,7 @@ mod tests {
             access: FileSystemAccessMode::Write,
         }]);
 
-        let args = create_filesystem_args(&policy, temp_dir.path()).expect("filesystem args");
+        let args = create_filesystem_args(&policy, temp_dir.path(), None).expect("filesystem args");
 
         assert!(args.args.windows(3).any(|window| {
             window
@@ -1143,7 +1132,7 @@ mod tests {
             access: FileSystemAccessMode::Write,
         }]);
 
-        let args = create_filesystem_args(&policy, temp_dir.path()).expect("filesystem args");
+        let args = create_filesystem_args(&policy, temp_dir.path(), None).expect("filesystem args");
 
         assert!(args.args.windows(3).any(|window| {
             window
@@ -1186,7 +1175,7 @@ mod tests {
             },
         ]);
 
-        let args = create_filesystem_args(&policy, temp_dir.path()).expect("filesystem args");
+        let args = create_filesystem_args(&policy, temp_dir.path(), None).expect("filesystem args");
 
         assert!(args.args.windows(6).any(|window| {
             window
@@ -1225,8 +1214,12 @@ mod tests {
             exclude_slash_tmp: true,
         };
 
-        let args = create_filesystem_args(&FileSystemSandboxPolicy::from(&policy), temp_dir.path())
-            .expect("filesystem args");
+        let args = create_filesystem_args(
+            &FileSystemSandboxPolicy::from(&policy),
+            temp_dir.path(),
+            None,
+        )
+        .expect("filesystem args");
         let existing_root = path_to_string(&existing_root);
         let missing_root = path_to_string(&missing_root);
 
@@ -1255,6 +1248,7 @@ mod tests {
         let args = create_filesystem_args(
             &FileSystemSandboxPolicy::from(&sandbox_policy),
             Path::new("/"),
+            None,
         )
         .expect("bwrap fs args");
         assert_eq!(
@@ -1303,8 +1297,12 @@ mod tests {
             network_access: false,
         };
 
-        let args = create_filesystem_args(&FileSystemSandboxPolicy::from(&policy), temp_dir.path())
-            .expect("filesystem args");
+        let args = create_filesystem_args(
+            &FileSystemSandboxPolicy::from(&policy),
+            temp_dir.path(),
+            None,
+        )
+        .expect("filesystem args");
 
         assert_eq!(args.args[0..4], ["--tmpfs", "/", "--dev", "/dev"]);
 
@@ -1333,8 +1331,12 @@ mod tests {
         // `ReadOnlyAccess::Restricted` always includes `cwd` as a readable
         // root. Using `"/"` here would intentionally collapse to broad read
         // access, so use a non-root cwd to exercise the restricted path.
-        let args = create_filesystem_args(&FileSystemSandboxPolicy::from(&policy), temp_dir.path())
-            .expect("filesystem args");
+        let args = create_filesystem_args(
+            &FileSystemSandboxPolicy::from(&policy),
+            temp_dir.path(),
+            None,
+        )
+        .expect("filesystem args");
 
         assert!(
             args.args
@@ -1374,7 +1376,7 @@ mod tests {
             },
         ]);
 
-        let args = create_filesystem_args(&policy, temp_dir.path()).expect("filesystem args");
+        let args = create_filesystem_args(&policy, temp_dir.path(), None).expect("filesystem args");
 
         assert!(args.args.windows(3).any(|window| {
             window
@@ -1451,7 +1453,7 @@ mod tests {
             },
         ]);
 
-        let args = create_filesystem_args(&policy, temp_dir.path()).expect("filesystem args");
+        let args = create_filesystem_args(&policy, temp_dir.path(), None).expect("filesystem args");
         let docs_str = path_to_string(docs.as_path());
         let docs_public_str = path_to_string(docs_public.as_path());
         let docs_ro_index = args
@@ -1503,7 +1505,7 @@ mod tests {
             },
         ]);
 
-        let args = create_filesystem_args(&policy, temp_dir.path()).expect("filesystem args");
+        let args = create_filesystem_args(&policy, temp_dir.path(), None).expect("filesystem args");
         let blocked_str = path_to_string(blocked.as_path());
         let allowed_str = path_to_string(allowed.as_path());
         let blocked_none_index = args
@@ -1570,7 +1572,7 @@ mod tests {
             },
         ]);
 
-        let args = create_filesystem_args(&policy, temp_dir.path()).expect("filesystem args");
+        let args = create_filesystem_args(&policy, temp_dir.path(), None).expect("filesystem args");
         let blocked_str = path_to_string(blocked.as_path());
         let allowed_dir_str = path_to_string(allowed_dir.as_path());
         let allowed_file_str = path_to_string(allowed_file.as_path());
@@ -1645,7 +1647,7 @@ mod tests {
             },
         ]);
 
-        let args = create_filesystem_args(&policy, temp_dir.path()).expect("filesystem args");
+        let args = create_filesystem_args(&policy, temp_dir.path(), None).expect("filesystem args");
         let blocked_none_index = args
             .args
             .windows(4)
@@ -1690,7 +1692,7 @@ mod tests {
             },
         ]);
 
-        let args = create_filesystem_args(&policy, temp_dir.path()).expect("filesystem args");
+        let args = create_filesystem_args(&policy, temp_dir.path(), None).expect("filesystem args");
         let blocked_str = path_to_string(blocked.as_path());
 
         assert!(
@@ -1732,7 +1734,7 @@ mod tests {
             },
         ]);
 
-        let args = create_filesystem_args(&policy, temp_dir.path()).expect("filesystem args");
+        let args = create_filesystem_args(&policy, temp_dir.path(), None).expect("filesystem args");
         let blocked_file_str = path_to_string(blocked_file.as_path());
 
         assert_eq!(args.preserved_files.len(), 1);
@@ -1762,8 +1764,8 @@ mod tests {
         let policy =
             default_policy_with_unreadable_glob(format!("{}/**/*.env", temp_dir.path().display()));
 
-        let args = create_filesystem_args_with_pattern_depth(&policy, temp_dir.path(), Some(2))
-            .expect("filesystem args");
+        let args =
+            create_filesystem_args(&policy, temp_dir.path(), Some(2)).expect("filesystem args");
 
         assert_file_masked(&args.args, &root_env);
         assert_file_masked(&args.args, &nested_env);
@@ -1794,8 +1796,8 @@ mod tests {
         let policy =
             default_policy_with_unreadable_glob(format!("{}/**/*.env", link_root.display()));
 
-        let args = create_filesystem_args_with_pattern_depth(&policy, temp_dir.path(), Some(2))
-            .expect("filesystem args");
+        let args =
+            create_filesystem_args(&policy, temp_dir.path(), Some(2)).expect("filesystem args");
 
         assert_file_masked(&args.args, &real_secret);
     }
