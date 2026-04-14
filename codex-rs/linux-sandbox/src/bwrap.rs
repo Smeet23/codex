@@ -499,15 +499,56 @@ fn split_pattern_for_ripgrep(pattern: &str, cwd: &Path) -> Option<(PathBuf, Stri
     let pattern = absolute_pattern.to_string_lossy();
     let first_glob_index = pattern
         .char_indices()
-        .find_map(|(index, ch)| matches!(ch, '*' | '?' | '[').then_some(index))?;
-    let search_root_end = pattern[..first_glob_index].rfind('/').unwrap_or(0);
+        .find_map(|(index, ch)| matches!(ch, '*' | '?' | '[' | ']').then_some(index))?;
+    let static_prefix = &pattern[..first_glob_index];
+    if static_prefix.is_empty() || static_prefix == "/" {
+        return None;
+    }
+    let search_root_end = if static_prefix.ends_with('/') {
+        static_prefix.len() - 1
+    } else {
+        static_prefix.rfind('/').unwrap_or(0)
+    };
     let search_root = if search_root_end == 0 {
         PathBuf::from("/")
     } else {
         PathBuf::from(&pattern[..search_root_end])
     };
-    let glob = pattern[search_root_end + 1..].to_string();
+    let glob = escape_unclosed_glob_classes(&pattern[search_root_end + 1..]);
     (!glob.is_empty()).then_some((search_root, glob))
+}
+
+fn escape_unclosed_glob_classes(glob: &str) -> String {
+    let mut escaped = String::with_capacity(glob.len());
+    let mut chars = glob.chars();
+
+    while let Some(ch) = chars.next() {
+        if ch != '[' {
+            escaped.push(ch);
+            continue;
+        }
+
+        let mut class = String::new();
+        let mut closed = false;
+        for class_ch in chars.by_ref() {
+            if class_ch == ']' {
+                closed = true;
+                break;
+            }
+            class.push(class_ch);
+        }
+
+        if closed {
+            escaped.push('[');
+            escaped.push_str(&class);
+            escaped.push(']');
+        } else {
+            escaped.push_str(r"\[");
+            escaped.push_str(&class);
+        }
+    }
+
+    escaped
 }
 
 fn ripgrep_files(
@@ -1800,6 +1841,23 @@ mod tests {
             create_filesystem_args(&policy, temp_dir.path(), Some(2)).expect("filesystem args");
 
         assert_file_masked(&args.args, &real_secret);
+    }
+
+    #[test]
+    fn root_prefix_unreadable_globs_are_too_broad_for_linux_expansion() {
+        assert_eq!(
+            split_pattern_for_ripgrep("/**/*.env", Path::new("/tmp")),
+            None
+        );
+    }
+
+    #[test]
+    fn unclosed_character_classes_are_escaped_for_ripgrep() {
+        let (search_root, glob) =
+            split_pattern_for_ripgrep("/tmp/[*.env", Path::new("/")).expect("split pattern");
+
+        assert_eq!(search_root, PathBuf::from("/tmp"));
+        assert_eq!(glob, r"\[*.env");
     }
 
     fn ripgrep_available() -> bool {

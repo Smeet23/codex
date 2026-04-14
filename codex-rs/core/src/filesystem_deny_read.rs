@@ -127,6 +127,7 @@ fn push_unique(candidates: &mut Vec<PathBuf>, candidate: PathBuf) {
 fn build_glob_matcher(pattern: &str) -> Option<GlobMatcher> {
     GlobBuilder::new(pattern)
         .literal_separator(true)
+        .allow_unclosed_class(true)
         .build()
         .ok()
         .map(|glob| glob.compile_matcher())
@@ -235,6 +236,30 @@ mod tests {
     }
 
     #[test]
+    fn glob_patterns_do_not_cross_path_separators() {
+        let temp = tempdir().expect("temp dir");
+        let matching = temp.path().join("app").join("file42.txt");
+        let nested = temp.path().join("app").join("nested").join("file42.txt");
+        let short = temp.path().join("app").join("file4.txt");
+        let letters = temp.path().join("app").join("fileab.txt");
+        std::fs::create_dir_all(nested.parent().expect("parent")).expect("create parent");
+        std::fs::write(&matching, "secret").expect("write matching");
+        std::fs::write(&nested, "secret").expect("write nested");
+        std::fs::write(&short, "secret").expect("write short");
+        std::fs::write(&letters, "secret").expect("write letters");
+
+        let policy = default_policy_with_unreadable_glob(format!(
+            "{}/*/file[0-9]?.txt",
+            temp.path().display()
+        ));
+
+        assert_eq!(is_read_denied(&matching, &policy, temp.path()), true);
+        assert_eq!(is_read_denied(&nested, &policy, temp.path()), false);
+        assert_eq!(is_read_denied(&short, &policy, temp.path()), false);
+        assert_eq!(is_read_denied(&letters, &policy, temp.path()), false);
+    }
+
+    #[test]
     fn globstar_patterns_deny_root_and_nested_matches() {
         let temp = tempdir().expect("temp dir");
         let root_env = temp.path().join(".env");
@@ -254,13 +279,15 @@ mod tests {
     }
 
     #[test]
-    fn invalid_glob_patterns_fail_closed() {
+    fn unclosed_character_classes_match_literal_brackets() {
         let temp = tempdir().expect("temp dir");
+        let bracket_file = temp.path().join("[");
+        let other = temp.path().join("notes.txt");
+        std::fs::write(&bracket_file, "secret").expect("write bracket file");
+        std::fs::write(&other, "notes").expect("write notes");
         let policy = default_policy_with_unreadable_glob(format!("{}/[", temp.path().display()));
 
-        assert_eq!(
-            is_read_denied(&temp.path().join("notes.txt"), &policy, temp.path()),
-            true
-        );
+        assert_eq!(is_read_denied(&bracket_file, &policy, temp.path()), true);
+        assert_eq!(is_read_denied(&other, &policy, temp.path()), false);
     }
 }

@@ -9,6 +9,7 @@ use codex_utils_absolute_path::AbsolutePathBuf;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::collections::HashMap;
+use std::collections::VecDeque;
 use std::ffi::CStr;
 use std::path::Path;
 use std::path::PathBuf;
@@ -384,17 +385,17 @@ fn seatbelt_regex_for_unreadable_glob(pattern: &str) -> Option<String> {
     }
 
     let mut regex = String::from("^");
-    let mut chars = pattern.chars().peekable();
+    let mut chars = pattern.chars().collect::<VecDeque<_>>();
     let mut saw_glob = false;
 
-    while let Some(ch) = chars.next() {
+    while let Some(ch) = chars.pop_front() {
         match ch {
             '*' => {
                 saw_glob = true;
-                if chars.peek() == Some(&'*') {
-                    chars.next();
-                    if chars.peek() == Some(&'/') {
-                        chars.next();
+                if chars.front() == Some(&'*') {
+                    chars.pop_front();
+                    if chars.front() == Some(&'/') {
+                        chars.pop_front();
                         regex.push_str("(.*/)?");
                     } else {
                         regex.push_str(".*");
@@ -409,9 +410,9 @@ fn seatbelt_regex_for_unreadable_glob(pattern: &str) -> Option<String> {
             }
             '[' => {
                 saw_glob = true;
-                let mut class = String::new();
+                let mut class = Vec::new();
                 let mut closed = false;
-                for class_ch in chars.by_ref() {
+                while let Some(class_ch) = chars.pop_front() {
                     if class_ch == ']' {
                         closed = true;
                         break;
@@ -420,12 +421,14 @@ fn seatbelt_regex_for_unreadable_glob(pattern: &str) -> Option<String> {
                 }
                 if !closed {
                     regex.push_str("\\[");
-                    regex.push_str(&regex_lite::escape(&class));
+                    for class_ch in class.into_iter().rev() {
+                        chars.push_front(class_ch);
+                    }
                     continue;
                 }
 
                 regex.push('[');
-                let mut class_chars = class.chars();
+                let mut class_chars = class.into_iter();
                 if let Some(first) = class_chars.next() {
                     match first {
                         '!' => regex.push('^'),
@@ -440,6 +443,10 @@ fn seatbelt_regex_for_unreadable_glob(pattern: &str) -> Option<String> {
                     }
                 }
                 regex.push(']');
+            }
+            ']' => {
+                saw_glob = true;
+                regex.push_str("\\]");
             }
             _ => regex.push_str(&regex_lite::escape(&ch.to_string())),
         }
