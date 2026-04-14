@@ -1,9 +1,9 @@
 use super::*;
-use crate::filesystem_deny_read::ReadDenyMatcher;
 use codex_protocol::permissions::FileSystemAccessMode;
 use codex_protocol::permissions::FileSystemPath;
 use codex_protocol::permissions::FileSystemSandboxEntry;
 use codex_protocol::permissions::FileSystemSandboxPolicy;
+use codex_protocol::permissions::ReadDenyMatcher;
 use pretty_assertions::assert_eq;
 use tempfile::tempdir;
 

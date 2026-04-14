@@ -680,6 +680,9 @@ fn project_root_glob_none_compiles_to_filesystem_pattern_entry() -> std::io::Res
         codex_home.path().to_path_buf(),
     )?;
 
+    let expected_pattern = AbsolutePathBuf::resolve_path_against_base("**/*.env", cwd.path())
+        .to_string_lossy()
+        .into_owned();
     assert!(
         config
             .permissions
@@ -687,7 +690,7 @@ fn project_root_glob_none_compiles_to_filesystem_pattern_entry() -> std::io::Res
             .entries
             .contains(&FileSystemSandboxEntry {
                 path: FileSystemPath::Pattern {
-                    pattern: format!("{}/**/*.env", cwd.path().display()),
+                    pattern: expected_pattern,
                 },
                 access: FileSystemAccessMode::None,
             })
