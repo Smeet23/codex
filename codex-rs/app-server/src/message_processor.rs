@@ -88,6 +88,10 @@ use tokio::time::timeout;
 use toml::Value as TomlValue;
 use tracing::Instrument;
 
+/// Disables best-effort plugin startup warmups for hermetic app-server tests.
+pub(crate) const CODEX_APP_SERVER_DISABLE_PLUGIN_STARTUP_TASKS_ENV_VAR: &str =
+    "CODEX_APP_SERVER_DISABLE_PLUGIN_STARTUP_TASKS";
+
 const EXTERNAL_AUTH_REFRESH_TIMEOUT: Duration = Duration::from_secs(10);
 
 #[derive(Clone)]
@@ -260,11 +264,13 @@ impl MessageProcessor {
             feedback,
             log_db,
         });
-        // Keep plugin startup warmups aligned at app-server startup.
-        // TODO(xl): Move into PluginManager once this no longer depends on config feature gating.
-        thread_manager
-            .plugins_manager()
-            .maybe_start_plugin_startup_tasks_for_config(&config, auth_manager.clone());
+        if std::env::var_os(CODEX_APP_SERVER_DISABLE_PLUGIN_STARTUP_TASKS_ENV_VAR).is_none() {
+            // Keep plugin startup warmups aligned at app-server startup.
+            // TODO(xl): Move into PluginManager once this no longer depends on config feature gating.
+            thread_manager
+                .plugins_manager()
+                .maybe_start_plugin_startup_tasks_for_config(&config, auth_manager.clone());
+        }
         let config_api = ConfigApi::new(
             config.codex_home.to_path_buf(),
             cli_overrides,

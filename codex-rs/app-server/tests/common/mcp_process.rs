@@ -148,6 +148,7 @@ impl McpProcess {
             "CODEX_APP_SERVER_MANAGED_CONFIG_PATH",
             managed_config_test_override_path(codex_home),
         );
+        cmd.env("CODEX_APP_SERVER_DISABLE_PLUGIN_STARTUP_TASKS", "1");
         cmd.env_remove(CODEX_INTERNAL_ORIGINATOR_OVERRIDE_ENV_VAR);
         cmd.args(args);
 

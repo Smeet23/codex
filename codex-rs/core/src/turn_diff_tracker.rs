@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
 use std::path::PathBuf;
@@ -38,6 +39,8 @@ pub struct TurnDiffTracker {
     /// Internal filename -> external path as of current accumulated state (after applying all changes).
     /// This is where renames are tracked.
     temp_name_to_current_path: HashMap<String, PathBuf>,
+    /// Internal filenames for moves that do not declare any content changes.
+    pure_moves_without_content_change: HashSet<String>,
     /// Cache of known git worktree roots to avoid repeated filesystem walks.
     git_root_cache: Vec<PathBuf>,
 }
@@ -93,10 +96,23 @@ impl TurnDiffTracker {
                 }
             }
 
+            let is_pure_move_without_content_change = matches!(
+                change,
+                FileChange::Update {
+                    move_path: Some(_),
+                    unified_diff,
+                } if unified_diff.trim().is_empty()
+            );
+            if !is_pure_move_without_content_change
+                && let Some(internal) = self.external_to_temp_name.get(path)
+            {
+                self.pure_moves_without_content_change.remove(internal);
+            }
+
             // Track rename/move in current mapping if provided in an Update.
             if let FileChange::Update {
                 move_path: Some(dest),
-                ..
+                unified_diff,
             } = change
             {
                 let uuid_filename = match self.external_to_temp_name.get(path) {
@@ -121,6 +137,13 @@ impl TurnDiffTracker {
                     .insert(uuid_filename.clone(), dest.clone());
                 // Update forward file_mapping: external current -> internal name.
                 self.external_to_temp_name.remove(path);
+                if unified_diff.trim().is_empty() {
+                    self.pure_moves_without_content_change
+                        .insert(uuid_filename.clone());
+                } else {
+                    self.pure_moves_without_content_change
+                        .remove(&uuid_filename);
+                }
                 self.external_to_temp_name
                     .insert(dest.clone(), uuid_filename);
             };
@@ -267,6 +290,13 @@ impl TurnDiffTracker {
 
         let current_mode = file_mode_for_path(&current_external_path).unwrap_or(FileMode::Regular);
         let right_bytes = blob_bytes(&current_external_path, current_mode);
+        if self
+            .pure_moves_without_content_change
+            .contains(internal_file_name)
+            && right_bytes.is_none()
+        {
+            return aggregated;
+        }
 
         // Compute displays with &mut self before borrowing any baseline content.
         let left_display = self.relative_to_git_root_str(&baseline_external_path);

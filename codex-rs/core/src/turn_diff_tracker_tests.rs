@@ -204,6 +204,28 @@ fn move_without_1change_yields_no_diff() {
 }
 
 #[test]
+fn pure_move_does_not_emit_deletion_when_dest_is_not_visible() {
+    let dir = tempdir().unwrap();
+    let src = dir.path().join("moved.txt");
+    let dest = dir.path().join("renamed.txt");
+    fs::write(&src, "same\n").unwrap();
+
+    let mut acc = TurnDiffTracker::new();
+    let mv_changes = HashMap::from([(
+        src.clone(),
+        FileChange::Update {
+            unified_diff: String::new(),
+            move_path: Some(dest),
+        },
+    )]);
+    acc.on_patch_begin(&mv_changes);
+    fs::remove_file(&src).unwrap();
+
+    let diff = acc.get_unified_diff().unwrap();
+    assert_eq!(diff, None);
+}
+
+#[test]
 fn move_declared_but_file_only_appears_at_dest_is_add() {
     let dir = tempdir().unwrap();
     let src = dir.path().join("src.txt");
