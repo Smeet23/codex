@@ -2,7 +2,6 @@ use crate::codex::TurnContext;
 use crate::contextual_user_message::ENVIRONMENT_CONTEXT_FRAGMENT;
 use crate::shell::Shell;
 use codex_protocol::models::ResponseItem;
-use codex_protocol::permissions::FileSystemSandboxPolicy;
 use codex_protocol::protocol::TurnContextItem;
 use codex_protocol::protocol::TurnContextNetworkItem;
 use serde::Deserialize;
@@ -17,7 +16,6 @@ pub(crate) struct EnvironmentContext {
     pub current_date: Option<String>,
     pub timezone: Option<String>,
     pub network: Option<NetworkContext>,
-    pub unreadable_paths: Vec<String>,
     pub subagents: Option<String>,
 }
 
@@ -34,7 +32,6 @@ impl EnvironmentContext {
         current_date: Option<String>,
         timezone: Option<String>,
         network: Option<NetworkContext>,
-        unreadable_paths: Vec<String>,
         subagents: Option<String>,
     ) -> Self {
         Self {
@@ -43,7 +40,6 @@ impl EnvironmentContext {
             current_date,
             timezone,
             network,
-            unreadable_paths,
             subagents,
         }
     }
@@ -57,7 +53,6 @@ impl EnvironmentContext {
             current_date,
             timezone,
             network,
-            unreadable_paths,
             subagents,
             shell: _,
         } = other;
@@ -65,7 +60,6 @@ impl EnvironmentContext {
             && self.current_date == *current_date
             && self.timezone == *timezone
             && self.network == *network
-            && self.unreadable_paths == *unreadable_paths
             && self.subagents == *subagents
     }
 
@@ -76,12 +70,6 @@ impl EnvironmentContext {
     ) -> Self {
         let before_network = Self::network_from_turn_context_item(before);
         let after_network = Self::network_from_turn_context(after);
-        let before_unreadable_paths = unreadable_paths(
-            &file_system_policy_from_turn_context_item(before),
-            &before.cwd,
-        );
-        let after_unreadable_paths =
-            unreadable_paths(&after.file_system_sandbox_policy, &after.cwd);
         let cwd = if before.cwd.as_path() != after.cwd.as_path() {
             Some(after.cwd.to_path_buf())
         } else {
@@ -94,18 +82,12 @@ impl EnvironmentContext {
         } else {
             before_network
         };
-        let unreadable_paths = if before_unreadable_paths != after_unreadable_paths {
-            after_unreadable_paths
-        } else {
-            before_unreadable_paths
-        };
         EnvironmentContext::new(
             cwd,
             shell.clone(),
             current_date,
             timezone,
             network,
-            unreadable_paths,
             /*subagents*/ None,
         )
     }
@@ -117,7 +99,6 @@ impl EnvironmentContext {
             turn_context.current_date.clone(),
             turn_context.timezone.clone(),
             Self::network_from_turn_context(turn_context),
-            unreadable_paths(&turn_context.file_system_sandbox_policy, &turn_context.cwd),
             /*subagents*/ None,
         )
     }
@@ -129,10 +110,6 @@ impl EnvironmentContext {
             turn_context_item.current_date.clone(),
             turn_context_item.timezone.clone(),
             Self::network_from_turn_context_item(turn_context_item),
-            unreadable_paths(
-                &file_system_policy_from_turn_context_item(turn_context_item),
-                &turn_context_item.cwd,
-            ),
             /*subagents*/ None,
         )
     }
@@ -189,9 +166,6 @@ impl EnvironmentContext {
     /// <environment_context>
     ///   <cwd>...</cwd>
     ///   <shell>...</shell>
-    ///   <unreadable_paths>
-    ///     <path>...</path>
-    ///   </unreadable_paths>
     /// </environment_context>
     /// ```
     pub fn serialize_to_xml(self) -> String {
@@ -224,13 +198,6 @@ impl EnvironmentContext {
                 // lines.push("  <network enabled=\"false\" />".to_string());
             }
         }
-        if !self.unreadable_paths.is_empty() {
-            lines.push("  <unreadable_paths>".to_string());
-            for path in &self.unreadable_paths {
-                lines.push(format!("    <path>{path}</path>"));
-            }
-            lines.push("  </unreadable_paths>".to_string());
-        }
         if let Some(subagents) = self.subagents {
             lines.push("  <subagents>".to_string());
             lines.extend(subagents.lines().map(|line| format!("    {line}")));
@@ -244,33 +211,6 @@ impl From<EnvironmentContext> for ResponseItem {
     fn from(ec: EnvironmentContext) -> Self {
         ENVIRONMENT_CONTEXT_FRAGMENT.into_message(ec.serialize_to_xml())
     }
-}
-
-fn unreadable_paths(
-    file_system_sandbox_policy: &FileSystemSandboxPolicy,
-    cwd: &std::path::Path,
-) -> Vec<String> {
-    let unreadable_roots = file_system_sandbox_policy
-        .get_unreadable_roots_with_cwd(cwd)
-        .into_iter()
-        .map(|path| path.to_string_lossy().into_owned());
-    unreadable_roots
-        .chain(file_system_sandbox_policy.get_unreadable_globs_with_cwd(cwd))
-        .collect()
-}
-
-fn file_system_policy_from_turn_context_item(
-    turn_context_item: &TurnContextItem,
-) -> FileSystemSandboxPolicy {
-    turn_context_item
-        .file_system_sandbox_policy
-        .clone()
-        .unwrap_or_else(|| {
-            FileSystemSandboxPolicy::from_legacy_sandbox_policy(
-                &turn_context_item.sandbox_policy,
-                &turn_context_item.cwd,
-            )
-        })
 }
 
 #[cfg(test)]

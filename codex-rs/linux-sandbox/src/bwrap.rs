@@ -44,6 +44,7 @@ const LINUX_PLATFORM_DEFAULT_READ_ROOTS: &[&str] = &[
 ];
 
 const MAX_UNREADABLE_GLOB_MATCHES: usize = 8192;
+const DEFAULT_UNREADABLE_GLOB_SCAN_MAX_DEPTH: usize = 3;
 
 /// Options that control how bubblewrap is invoked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,7 +57,7 @@ pub(crate) struct BwrapOptions {
     /// How networking should be configured inside the bubblewrap sandbox.
     pub network_mode: BwrapNetworkMode,
     /// Optional maximum depth for expanding unreadable glob patterns with
-    /// ripgrep. The default is unbounded so globstar rules do not silently weaken.
+    /// ripgrep.
     pub unreadable_glob_scan_max_depth: Option<usize>,
 }
 
@@ -65,7 +66,7 @@ impl Default for BwrapOptions {
         Self {
             mount_proc: true,
             network_mode: BwrapNetworkMode::FullAccess,
-            unreadable_glob_scan_max_depth: None,
+            unreadable_glob_scan_max_depth: Some(DEFAULT_UNREADABLE_GLOB_SCAN_MAX_DEPTH),
         }
     }
 }
