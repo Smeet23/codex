@@ -44,7 +44,6 @@ const LINUX_PLATFORM_DEFAULT_READ_ROOTS: &[&str] = &[
 ];
 
 const MAX_UNREADABLE_GLOB_MATCHES: usize = 8192;
-const DEFAULT_UNREADABLE_GLOB_SCAN_MAX_DEPTH: usize = 3;
 
 /// Options that control how bubblewrap is invoked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,8 +55,10 @@ pub(crate) struct BwrapOptions {
     pub mount_proc: bool,
     /// How networking should be configured inside the bubblewrap sandbox.
     pub network_mode: BwrapNetworkMode,
-    /// Optional maximum depth for expanding unreadable glob patterns with
-    /// ripgrep.
+    /// Optional maximum depth for expanding unreadable glob patterns with ripgrep.
+    ///
+    /// Keep this uncapped by default so existing nested deny-read matches are
+    /// masked before the sandboxed command starts.
     pub unreadable_glob_scan_max_depth: Option<usize>,
 }
 
@@ -66,7 +67,7 @@ impl Default for BwrapOptions {
         Self {
             mount_proc: true,
             network_mode: BwrapNetworkMode::FullAccess,
-            unreadable_glob_scan_max_depth: Some(DEFAULT_UNREADABLE_GLOB_SCAN_MAX_DEPTH),
+            unreadable_glob_scan_max_depth: None,
         }
     }
 }
@@ -914,6 +915,11 @@ mod tests {
     use tempfile::TempDir;
 
     const NO_UNREADABLE_GLOB_SCAN_MAX_DEPTH: Option<usize> = None;
+
+    #[test]
+    fn default_unreadable_glob_scan_has_no_depth_cap() {
+        assert_eq!(BwrapOptions::default().unreadable_glob_scan_max_depth, None);
+    }
 
     fn unreadable_glob_entry(pattern: String) -> FileSystemSandboxEntry {
         FileSystemSandboxEntry {

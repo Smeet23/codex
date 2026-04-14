@@ -5,6 +5,7 @@ use std::path::Path;
 use std::path::PathBuf;
 
 use codex_config::permissions_toml::FilesystemPermissionToml;
+use codex_config::permissions_toml::FilesystemPermissionsToml;
 use codex_config::permissions_toml::NetworkToml;
 use codex_config::permissions_toml::PermissionProfileToml;
 use codex_config::permissions_toml::PermissionsToml;
@@ -56,6 +57,7 @@ pub(crate) fn compile_permission_profile(
                 missing_filesystem_entries_warning(profile_name),
             );
         } else {
+            maybe_push_linux_glob_pattern_warnings(filesystem, startup_warnings);
             for (path, permission) in &filesystem.entries {
                 compile_filesystem_permission(
                     path,
@@ -130,20 +132,20 @@ fn compile_filesystem_permission(
     startup_warnings: &mut Vec<String>,
 ) -> io::Result<()> {
     match permission {
-        FilesystemPermissionToml::Access(access) => entries.push(FileSystemSandboxEntry {
-            path: compile_filesystem_path(path, startup_warnings)?,
-            access: *access,
-        }),
+        FilesystemPermissionToml::Access(access) => {
+            entries.push(FileSystemSandboxEntry {
+                path: compile_filesystem_access_path(path, *access, startup_warnings)?,
+                access: *access,
+            });
+        }
         FilesystemPermissionToml::Scoped(scoped_entries) => {
             for (subpath, access) in scoped_entries {
-                let has_glob = subpath
-                    .chars()
-                    .any(|ch| matches!(ch, '*' | '?' | '[' | ']'));
+                let has_glob = contains_glob_chars(subpath);
                 let can_compile_as_pattern = match parse_special_path(path) {
                     Some(FileSystemSpecialPath::ProjectRoots { .. }) | None => true,
                     Some(_) => false,
                 };
-                if has_glob && can_compile_as_pattern {
+                if has_glob && *access == FileSystemAccessMode::None && can_compile_as_pattern {
                     // Scoped glob syntax is a first-class filesystem policy
                     // pattern entry. Literal scoped paths continue through the
                     // exact-path parser so existing path semantics stay intact.
@@ -159,6 +161,7 @@ fn compile_filesystem_permission(
                         entries.push(entry);
                     }
                 } else {
+                    let subpath = compile_read_write_glob_path(subpath, *access)?;
                     entries.push(FileSystemSandboxEntry {
                         path: compile_scoped_filesystem_path(path, subpath, startup_warnings)?,
                         access: *access,
@@ -168,6 +171,25 @@ fn compile_filesystem_permission(
         }
     }
     Ok(())
+}
+
+fn compile_filesystem_access_path(
+    path: &str,
+    access: FileSystemAccessMode,
+    startup_warnings: &mut Vec<String>,
+) -> io::Result<FileSystemPath> {
+    if !contains_glob_chars(path) {
+        return compile_filesystem_path(path, startup_warnings);
+    }
+
+    if access == FileSystemAccessMode::None {
+        return Ok(FileSystemPath::Pattern {
+            pattern: parse_absolute_path(path)?.to_string_lossy().into_owned(),
+        });
+    }
+
+    let path = compile_read_write_glob_path(path, access)?;
+    compile_filesystem_path(path, startup_warnings)
 }
 
 fn compile_filesystem_path(
@@ -250,6 +272,75 @@ fn compile_scoped_filesystem_pattern(
             Ok(base.join(&subpath).to_string_lossy().to_string())
         }
     }
+}
+
+fn compile_read_write_glob_path(path: &str, access: FileSystemAccessMode) -> io::Result<&str> {
+    if !contains_glob_chars(path) {
+        return Ok(path);
+    }
+
+    let path_without_trailing_glob = remove_trailing_glob_suffix(path);
+    if !contains_glob_chars(path_without_trailing_glob) {
+        return Ok(path_without_trailing_glob);
+    }
+
+    Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!(
+            "filesystem glob path `{path}` only supports `none` access; use an exact path or trailing `/**` for `{access}` subtree access"
+        ),
+    ))
+}
+
+fn maybe_push_linux_glob_pattern_warnings(
+    filesystem: &FilesystemPermissionsToml,
+    startup_warnings: &mut Vec<String>,
+) {
+    if !cfg!(target_os = "linux") {
+        return;
+    }
+
+    for pattern in linux_glob_pattern_warning_paths(filesystem) {
+        push_warning(
+            startup_warnings,
+            format!(
+                "Filesystem glob `{pattern}` uses `read` or `write` access, which is not fully supported by Linux sandboxing. Use an exact path or trailing `/**` subtree rule instead. `none` deny-read globs are supported."
+            ),
+        );
+    }
+}
+
+fn linux_glob_pattern_warning_paths(filesystem: &FilesystemPermissionsToml) -> Vec<String> {
+    let mut patterns = Vec::new();
+    for (path, permission) in &filesystem.entries {
+        match permission {
+            FilesystemPermissionToml::Access(access) => {
+                if *access != FileSystemAccessMode::None
+                    && contains_glob_chars(remove_trailing_glob_suffix(path))
+                {
+                    patterns.push(path.clone());
+                }
+            }
+            FilesystemPermissionToml::Scoped(scoped_entries) => {
+                for (subpath, access) in scoped_entries {
+                    if *access != FileSystemAccessMode::None
+                        && contains_glob_chars(remove_trailing_glob_suffix(subpath))
+                    {
+                        patterns.push(format!("{path}/{subpath}"));
+                    }
+                }
+            }
+        }
+    }
+    patterns
+}
+
+fn contains_glob_chars(path: &str) -> bool {
+    path.chars().any(|ch| matches!(ch, '*' | '?' | '[' | ']'))
+}
+
+fn remove_trailing_glob_suffix(path: &str) -> &str {
+    path.strip_suffix("/**").unwrap_or(path)
 }
 
 // WARNING: keep this parser forward-compatible.
