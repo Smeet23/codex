@@ -11,6 +11,7 @@ use codex_config::permissions_toml::PermissionsToml;
 use codex_network_proxy::NetworkProxyConfig;
 #[cfg(test)]
 use codex_network_proxy::NetworkUnixSocketPermission as ProxyNetworkUnixSocketPermission;
+use codex_protocol::permissions::FileSystemAccessMode;
 use codex_protocol::permissions::FileSystemPath;
 use codex_protocol::permissions::FileSystemSandboxEntry;
 use codex_protocol::permissions::FileSystemSandboxPolicy;
@@ -42,11 +43,13 @@ pub(crate) fn resolve_permission_profile<'a>(
 pub(crate) fn compile_permission_profile(
     permissions: &PermissionsToml,
     profile_name: &str,
+    cwd: &Path,
     startup_warnings: &mut Vec<String>,
 ) -> io::Result<(FileSystemSandboxPolicy, NetworkSandboxPolicy)> {
     let profile = resolve_permission_profile(permissions, profile_name)?;
 
     let mut entries = Vec::new();
+    let mut deny_read_patterns = Vec::new();
     if let Some(filesystem) = profile.filesystem.as_ref() {
         if filesystem.is_empty() {
             push_warning(
@@ -55,7 +58,14 @@ pub(crate) fn compile_permission_profile(
             );
         } else {
             for (path, permission) in &filesystem.entries {
-                compile_filesystem_permission(path, permission, &mut entries, startup_warnings)?;
+                compile_filesystem_permission(
+                    path,
+                    permission,
+                    cwd,
+                    &mut entries,
+                    &mut deny_read_patterns,
+                    startup_warnings,
+                )?;
             }
         }
     } else {
@@ -66,11 +76,10 @@ pub(crate) fn compile_permission_profile(
     }
 
     let network_sandbox_policy = compile_network_sandbox_policy(profile.network.as_ref());
+    let mut file_system_sandbox_policy = FileSystemSandboxPolicy::restricted(entries);
+    file_system_sandbox_policy.deny_read_patterns = deny_read_patterns;
 
-    Ok((
-        FileSystemSandboxPolicy::restricted(entries),
-        network_sandbox_policy,
-    ))
+    Ok((file_system_sandbox_policy, network_sandbox_policy))
 }
 
 /// Returns a list of paths that must be readable by shell tools in order
@@ -118,7 +127,9 @@ fn compile_network_sandbox_policy(network: Option<&NetworkToml>) -> NetworkSandb
 fn compile_filesystem_permission(
     path: &str,
     permission: &FilesystemPermissionToml,
+    cwd: &Path,
     entries: &mut Vec<FileSystemSandboxEntry>,
+    deny_read_patterns: &mut Vec<String>,
     startup_warnings: &mut Vec<String>,
 ) -> io::Result<()> {
     match permission {
@@ -128,10 +139,27 @@ fn compile_filesystem_permission(
         }),
         FilesystemPermissionToml::Scoped(scoped_entries) => {
             for (subpath, access) in scoped_entries {
-                entries.push(FileSystemSandboxEntry {
-                    path: compile_scoped_filesystem_path(path, subpath, startup_warnings)?,
-                    access: *access,
-                });
+                let has_glob = subpath
+                    .chars()
+                    .any(|ch| matches!(ch, '*' | '?' | '[' | ']'));
+                let can_compile_as_pattern = match parse_special_path(path) {
+                    Some(FileSystemSpecialPath::ProjectRoots { .. }) | None => true,
+                    Some(_) => false,
+                };
+                if has_glob && can_compile_as_pattern {
+                    let pattern = compile_scoped_deny_read_pattern(path, subpath, *access, cwd)?;
+                    if !deny_read_patterns
+                        .iter()
+                        .any(|existing| existing == &pattern)
+                    {
+                        deny_read_patterns.push(pattern);
+                    }
+                } else {
+                    entries.push(FileSystemSandboxEntry {
+                        path: compile_scoped_filesystem_path(path, subpath, startup_warnings)?,
+                        access: *access,
+                    });
+                }
             }
         }
     }
@@ -184,6 +212,37 @@ fn compile_scoped_filesystem_path(
     let base = parse_absolute_path(path)?;
     let path = AbsolutePathBuf::resolve_path_against_base(&subpath, base.as_path());
     Ok(FileSystemPath::Path { path })
+}
+
+fn compile_scoped_deny_read_pattern(
+    path: &str,
+    subpath: &str,
+    access: FileSystemAccessMode,
+    cwd: &Path,
+) -> io::Result<String> {
+    if access != FileSystemAccessMode::None {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("filesystem glob subpath `{subpath}` only supports `none` access"),
+        ));
+    }
+    let subpath = parse_relative_subpath(subpath)?;
+
+    match parse_special_path(path) {
+        Some(FileSystemSpecialPath::ProjectRoots { .. }) => {
+            Ok(AbsolutePathBuf::resolve_path_against_base(&subpath, cwd)
+                .to_string_lossy()
+                .to_string())
+        }
+        Some(_) => Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("filesystem path `{path}` does not support nested entries"),
+        )),
+        None => {
+            let base = parse_absolute_path(path)?;
+            Ok(base.join(&subpath).to_string_lossy().to_string())
+        }
+    }
 }
 
 // WARNING: keep this parser forward-compatible.

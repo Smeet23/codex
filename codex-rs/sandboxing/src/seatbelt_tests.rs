@@ -7,6 +7,7 @@ use super::create_seatbelt_command_args_for_policies;
 use super::dynamic_network_policy;
 use super::macos_dir_params;
 use super::normalize_path_for_sandbox;
+use super::seatbelt_regex_for_deny_read_pattern;
 use super::unix_socket_dir_params;
 use super::unix_socket_policy;
 use codex_protocol::permissions::FileSystemAccessMode;
@@ -226,6 +227,18 @@ fn explicit_unreadable_paths_are_excluded_from_readable_roots() {
         ),
         "expected read carveout parameter in args: {args:#?}"
     );
+}
+
+#[test]
+fn deny_read_globstar_slash_matches_zero_or_more_directories() {
+    let regex = seatbelt_regex_for_deny_read_pattern("/tmp/repo/**/*.env")
+        .expect("glob pattern should compile");
+    let regex = regex_lite::Regex::new(&regex).expect("regex should compile");
+
+    assert!(regex.is_match("/tmp/repo/.env"));
+    assert!(regex.is_match("/tmp/repo/app/.env"));
+    assert!(regex.is_match("/tmp/repo/app/config.env"));
+    assert!(!regex.is_match("/tmp/repo/app/config.toml"));
 }
 
 #[test]
@@ -1016,6 +1029,7 @@ fn create_seatbelt_args_for_cwd_as_git_repo() {
 (allow file-write*
 (require-all (subpath (param "WRITABLE_ROOT_0")) (require-not (literal (param "WRITABLE_ROOT_0_EXCLUDED_0"))) (require-not (subpath (param "WRITABLE_ROOT_0_EXCLUDED_0"))) (require-not (literal (param "WRITABLE_ROOT_0_EXCLUDED_1"))) (require-not (subpath (param "WRITABLE_ROOT_0_EXCLUDED_1"))) ) (subpath (param "WRITABLE_ROOT_1")){tempdir_policy_entry}
 )
+
 "#,
     );
 
