@@ -162,8 +162,9 @@ mod tests {
         };
         resolved.info.experimental_bearer_token = None;
 
-        let legacy = auth_provider_from_auth(None, &provider).expect("legacy auth");
-        let resolved = auth_provider_from_runtime(None, &runtime, &provider).expect("runtime auth");
+        let legacy = auth_provider_from_auth(/*auth*/ None, &provider).expect("legacy auth");
+        let resolved =
+            auth_provider_from_runtime(/*auth*/ None, &runtime, &provider).expect("runtime auth");
 
         assert_eq!(resolved.bearer_token(), legacy.bearer_token());
         assert_eq!(resolved.account_id(), legacy.account_id());
@@ -183,11 +184,11 @@ mod tests {
         resolved.info.env_key = None;
         resolved.info.env_key_instructions = None;
 
-        let legacy = match auth_provider_from_auth(None, &provider) {
+        let legacy = match auth_provider_from_auth(/*auth*/ None, &provider) {
             Ok(_) => panic!("missing env key should fail"),
             Err(err) => err.to_string(),
         };
-        let resolved = match auth_provider_from_runtime(None, &runtime, &provider) {
+        let resolved = match auth_provider_from_runtime(/*auth*/ None, &runtime, &provider) {
             Ok(_) => panic!("missing env key should fail"),
             Err(err) => err.to_string(),
         };

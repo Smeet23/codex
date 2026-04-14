@@ -111,8 +111,10 @@ mod tests {
         };
         resolved.info.auth = None;
 
-        assert!(auth_manager_for_provider(None, &provider).is_some());
-        assert!(auth_manager_for_provider_runtime(None, &runtime, &provider).is_some());
+        assert!(auth_manager_for_provider(/*auth_manager*/ None, &provider).is_some());
+        assert!(
+            auth_manager_for_provider_runtime(/*auth_manager*/ None, &runtime, &provider).is_some()
+        );
     }
 
     #[test]
@@ -127,7 +129,9 @@ mod tests {
             &ProviderResolutionPolicy::with_enabled_provider_ids(["custom".to_string()]),
         );
 
-        assert!(auth_manager_for_provider(None, &provider).is_none());
-        assert!(auth_manager_for_provider_runtime(None, &runtime, &provider).is_none());
+        assert!(auth_manager_for_provider(/*auth_manager*/ None, &provider).is_none());
+        assert!(
+            auth_manager_for_provider_runtime(/*auth_manager*/ None, &runtime, &provider).is_none()
+        );
     }
 }

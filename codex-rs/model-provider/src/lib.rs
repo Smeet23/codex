@@ -364,9 +364,11 @@ mod tests {
             panic!("enabled provider should resolve through the provider framework");
         };
 
-        let legacy = provider.to_api_provider(None).expect("legacy provider");
+        let legacy = provider
+            .to_api_provider(/*auth_mode*/ None)
+            .expect("legacy provider");
         let resolved = resolved
-            .to_legacy_api_provider(None)
+            .to_legacy_api_provider(/*auth_mode*/ None)
             .expect("resolved provider");
 
         assert_eq!(resolved.name, legacy.name);
