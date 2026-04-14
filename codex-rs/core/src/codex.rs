@@ -1055,10 +1055,7 @@ impl TurnContext {
             approval_policy: self.approval_policy.value(),
             sandbox_policy: self.sandbox_policy.get().clone(),
             network: self.turn_context_network_item(),
-            deny_read_patterns: self
-                .file_system_sandbox_policy
-                .deny_read_patterns()
-                .to_vec(),
+            file_system_sandbox_policy: Some(self.file_system_sandbox_policy.clone()),
             model: self.model_info.slug.clone(),
             personality: self.personality,
             collaboration_mode: Some(self.collaboration_mode.clone()),

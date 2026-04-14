@@ -138,10 +138,6 @@ pub struct FileSystemSandboxPolicy {
     pub kind: FileSystemSandboxKind,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entries: Vec<FileSystemSandboxEntry>,
-    /// Additional deny-only read patterns that cannot be expressed as
-    /// concrete filesystem entries, such as macOS glob-based deny rules.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub deny_read_patterns: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -158,14 +154,24 @@ struct FileSystemSemanticSignature {
     readable_roots: Vec<AbsolutePathBuf>,
     writable_roots: Vec<WritableRoot>,
     unreadable_roots: Vec<AbsolutePathBuf>,
+    unreadable_globs: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[ts(tag = "type")]
 pub enum FileSystemPath {
-    Path { path: AbsolutePathBuf },
-    Special { value: FileSystemSpecialPath },
+    Path {
+        path: AbsolutePathBuf,
+    },
+    /// A git-style glob pattern. Pattern entries currently support
+    /// FileSystemAccessMode::None only.
+    Pattern {
+        pattern: String,
+    },
+    Special {
+        value: FileSystemSpecialPath,
+    },
 }
 
 impl Default for FileSystemSandboxPolicy {
@@ -178,7 +184,6 @@ impl Default for FileSystemSandboxPolicy {
                 },
                 access: FileSystemAccessMode::Read,
             }],
-            deny_read_patterns: Vec::new(),
         }
     }
 }
@@ -188,7 +193,6 @@ impl FileSystemSandboxPolicy {
         Self {
             kind: FileSystemSandboxKind::Unrestricted,
             entries: Vec::new(),
-            deny_read_patterns: Vec::new(),
         }
     }
 
@@ -196,7 +200,6 @@ impl FileSystemSandboxPolicy {
         Self {
             kind: FileSystemSandboxKind::ExternalSandbox,
             entries: Vec::new(),
-            deny_read_patterns: Vec::new(),
         }
     }
 
@@ -204,7 +207,6 @@ impl FileSystemSandboxPolicy {
         Self {
             kind: FileSystemSandboxKind::Restricted,
             entries,
-            deny_read_patterns: Vec::new(),
         }
     }
 
@@ -227,16 +229,8 @@ impl FileSystemSandboxPolicy {
                 .any(|entry| entry.access == FileSystemAccessMode::None)
     }
 
-    pub fn deny_read_patterns(&self) -> &[String] {
-        &self.deny_read_patterns
-    }
-
-    pub fn has_denied_read_patterns(&self) -> bool {
-        !self.deny_read_patterns.is_empty()
-    }
-
     pub fn has_denied_read_restrictions(&self) -> bool {
-        self.has_explicit_deny_entries() || self.has_denied_read_patterns()
+        self.has_explicit_deny_entries()
     }
 
     pub fn from_legacy_sandbox_policy_preserving_read_denies(
@@ -259,14 +253,6 @@ impl FileSystemSandboxPolicy {
             }
         }
 
-        let mut seen_patterns = HashSet::new();
-        rebuilt
-            .deny_read_patterns
-            .extend(existing.deny_read_patterns.iter().cloned());
-        rebuilt
-            .deny_read_patterns
-            .retain(|pattern| seen_patterns.insert(pattern.clone()));
-
         rebuilt
     }
 
@@ -286,6 +272,7 @@ impl FileSystemSandboxPolicy {
 
                 match &entry.path {
                     FileSystemPath::Path { .. } => !self.has_same_target_write_override(entry),
+                    FileSystemPath::Pattern { .. } => true,
                     FileSystemPath::Special { value } => match value {
                         FileSystemSpecialPath::Root => entry.access == FileSystemAccessMode::None,
                         FileSystemSpecialPath::Minimal | FileSystemSpecialPath::Unknown { .. } => {
@@ -327,6 +314,7 @@ impl FileSystemSandboxPolicy {
                     FileSystemPath::Path { path } => !legacy_writable_roots
                         .iter()
                         .any(|root| root.is_path_writable(path.as_path())),
+                    FileSystemPath::Pattern { .. } => true,
                     FileSystemPath::Special { .. } => true,
                 }
             });
@@ -636,6 +624,29 @@ impl FileSystemSandboxPolicy {
         )
     }
 
+    /// Returns unreadable glob patterns resolved against the provided cwd.
+    pub fn get_unreadable_globs_with_cwd(&self, cwd: &Path) -> Vec<String> {
+        if !matches!(self.kind, FileSystemSandboxKind::Restricted) {
+            return Vec::new();
+        }
+
+        let mut patterns = self
+            .entries
+            .iter()
+            .filter(|entry| entry.access == FileSystemAccessMode::None)
+            .filter_map(|entry| match &entry.path {
+                FileSystemPath::Pattern { pattern } => {
+                    Some(AbsolutePathBuf::resolve_path_against_base(pattern, cwd))
+                }
+                FileSystemPath::Path { .. } | FileSystemPath::Special { .. } => None,
+            })
+            .map(|pattern| pattern.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        patterns.sort();
+        patterns.dedup();
+        patterns
+    }
+
     pub fn to_legacy_sandbox_policy(
         &self,
         network_policy: NetworkSandboxPolicy,
@@ -671,6 +682,7 @@ impl FileSystemSandboxPolicy {
 
                 for entry in &self.entries {
                     match &entry.path {
+                        FileSystemPath::Pattern { .. } => {}
                         FileSystemPath::Path { path } => {
                             if entry.access.can_write() {
                                 if cwd_absolute.as_ref().is_some_and(|cwd| cwd == path) {
@@ -821,6 +833,7 @@ impl FileSystemSandboxPolicy {
             readable_roots: self.get_readable_roots_with_cwd(cwd),
             writable_roots: self.get_writable_roots_with_cwd(cwd),
             unreadable_roots: self.get_unreadable_roots_with_cwd(cwd),
+            unreadable_globs: self.get_unreadable_globs_with_cwd(cwd),
         }
     }
 }
@@ -956,6 +969,7 @@ fn resolve_file_system_path(
 ) -> Option<AbsolutePathBuf> {
     match path {
         FileSystemPath::Path { path } => Some(path.clone()),
+        FileSystemPath::Pattern { .. } => None,
         FileSystemPath::Special { value } => resolve_file_system_special_path(value, cwd),
     }
 }
@@ -998,6 +1012,10 @@ fn file_system_paths_share_target(left: &FileSystemPath, right: &FileSystemPath)
         | (FileSystemPath::Special { value }, FileSystemPath::Path { path }) => {
             special_path_matches_absolute_path(value, path)
         }
+        (FileSystemPath::Pattern { pattern: left }, FileSystemPath::Pattern { pattern: right }) => {
+            left == right
+        }
+        (FileSystemPath::Pattern { .. }, _) | (_, FileSystemPath::Pattern { .. }) => false,
     }
 }
 

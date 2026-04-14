@@ -14,6 +14,7 @@ const DENY_READ_POLICY_MESSAGE: &str =
 pub(crate) struct ReadDenyMatcher {
     denied_candidates: Vec<Vec<PathBuf>>,
     deny_read_matchers: Vec<GlobMatcher>,
+    invalid_pattern: bool,
 }
 
 impl ReadDenyMatcher {
@@ -30,22 +31,30 @@ impl ReadDenyMatcher {
             .into_iter()
             .map(|path| normalized_and_canonical_candidates(path.as_path()))
             .collect();
-        let deny_read_matchers = if cfg!(target_os = "macos") {
-            file_system_sandbox_policy
-                .deny_read_patterns()
-                .iter()
-                .filter_map(|pattern| build_glob_matcher(pattern.as_str()))
-                .collect()
-        } else {
-            Vec::new()
-        };
+        let mut invalid_pattern = false;
+        let deny_read_matchers = file_system_sandbox_policy
+            .get_unreadable_globs_with_cwd(cwd)
+            .into_iter()
+            .filter_map(|pattern| match build_glob_matcher(&pattern) {
+                Some(matcher) => Some(matcher),
+                None => {
+                    invalid_pattern = true;
+                    None
+                }
+            })
+            .collect();
         Some(Self {
             denied_candidates,
             deny_read_matchers,
+            invalid_pattern,
         })
     }
 
     pub(crate) fn is_read_denied(&self, path: &Path) -> bool {
+        if self.invalid_pattern {
+            return true;
+        }
+
         let path_candidates = normalized_and_canonical_candidates(path);
         if self.denied_candidates.iter().any(|denied_candidates| {
             path_candidates.iter().any(|candidate| {
@@ -143,6 +152,19 @@ mod tests {
         }])
     }
 
+    fn unreadable_glob_entry(pattern: String) -> FileSystemSandboxEntry {
+        FileSystemSandboxEntry {
+            path: FileSystemPath::Pattern { pattern },
+            access: FileSystemAccessMode::None,
+        }
+    }
+
+    fn default_policy_with_unreadable_glob(pattern: String) -> FileSystemSandboxPolicy {
+        let mut policy = FileSystemSandboxPolicy::default();
+        policy.entries.push(unreadable_glob_entry(pattern));
+        policy
+    }
+
     #[test]
     fn exact_path_and_descendants_are_denied() {
         let temp = tempdir().expect("temp dir");
@@ -180,7 +202,7 @@ mod tests {
     }
 
     #[test]
-    fn literal_patterns_are_denied_and_globs_are_ignored_off_macos() {
+    fn literal_patterns_and_globs_are_denied() {
         let temp = tempdir().expect("temp dir");
         let literal = temp.path().join("private");
         let other = temp.path().join("notes.txt");
@@ -188,34 +210,32 @@ mod tests {
         std::fs::write(&other, "notes").expect("write notes");
 
         let mut policy = deny_policy(&literal);
-        policy.deny_read_patterns = vec![format!("{}/**/*.txt", temp.path().display())];
+        policy.entries.push(unreadable_glob_entry(format!(
+            "{}/**/*.txt",
+            temp.path().display()
+        )));
 
         assert_eq!(is_read_denied(&literal, &policy, temp.path()), true);
-        assert_eq!(
-            is_read_denied(&other, &policy, temp.path()),
-            cfg!(target_os = "macos")
-        );
+        assert_eq!(is_read_denied(&other, &policy, temp.path()), true);
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
-    fn glob_patterns_deny_matching_paths_on_macos() {
+    fn glob_patterns_deny_matching_paths() {
         let temp = tempdir().expect("temp dir");
         let denied = temp.path().join("private").join("secret1.txt");
         std::fs::create_dir_all(denied.parent().expect("parent")).expect("create parent");
         std::fs::write(&denied, "secret").expect("write secret");
 
-        let policy = FileSystemSandboxPolicy {
-            deny_read_patterns: vec![format!("{}/private/secret?.txt", temp.path().display())],
-            ..Default::default()
-        };
+        let policy = default_policy_with_unreadable_glob(format!(
+            "{}/private/secret?.txt",
+            temp.path().display()
+        ));
 
         assert_eq!(is_read_denied(&denied, &policy, temp.path()), true);
     }
 
-    #[cfg(target_os = "macos")]
     #[test]
-    fn globstar_patterns_deny_root_and_nested_matches_on_macos() {
+    fn globstar_patterns_deny_root_and_nested_matches() {
         let temp = tempdir().expect("temp dir");
         let root_env = temp.path().join(".env");
         let nested_env = temp.path().join("app").join(".env");
@@ -225,13 +245,22 @@ mod tests {
         std::fs::write(&nested_env, "secret").expect("write nested env");
         std::fs::write(&other, "notes").expect("write notes");
 
-        let policy = FileSystemSandboxPolicy {
-            deny_read_patterns: vec![format!("{}/**/*.env", temp.path().display())],
-            ..Default::default()
-        };
+        let policy =
+            default_policy_with_unreadable_glob(format!("{}/**/*.env", temp.path().display()));
 
         assert_eq!(is_read_denied(&root_env, &policy, temp.path()), true);
         assert_eq!(is_read_denied(&nested_env, &policy, temp.path()), true);
         assert_eq!(is_read_denied(&other, &policy, temp.path()), false);
+    }
+
+    #[test]
+    fn invalid_glob_patterns_fail_closed() {
+        let temp = tempdir().expect("temp dir");
+        let policy = default_policy_with_unreadable_glob(format!("{}/[", temp.path().display()));
+
+        assert_eq!(
+            is_read_denied(&temp.path().join("notes.txt"), &policy, temp.path()),
+            true
+        );
     }
 }

@@ -49,7 +49,6 @@ pub(crate) fn compile_permission_profile(
     let profile = resolve_permission_profile(permissions, profile_name)?;
 
     let mut entries = Vec::new();
-    let mut deny_read_patterns = Vec::new();
     if let Some(filesystem) = profile.filesystem.as_ref() {
         if filesystem.is_empty() {
             push_warning(
@@ -63,7 +62,6 @@ pub(crate) fn compile_permission_profile(
                     permission,
                     cwd,
                     &mut entries,
-                    &mut deny_read_patterns,
                     startup_warnings,
                 )?;
             }
@@ -76,10 +74,10 @@ pub(crate) fn compile_permission_profile(
     }
 
     let network_sandbox_policy = compile_network_sandbox_policy(profile.network.as_ref());
-    let mut file_system_sandbox_policy = FileSystemSandboxPolicy::restricted(entries);
-    file_system_sandbox_policy.deny_read_patterns = deny_read_patterns;
-
-    Ok((file_system_sandbox_policy, network_sandbox_policy))
+    Ok((
+        FileSystemSandboxPolicy::restricted(entries),
+        network_sandbox_policy,
+    ))
 }
 
 /// Returns a list of paths that must be readable by shell tools in order
@@ -129,7 +127,6 @@ fn compile_filesystem_permission(
     permission: &FilesystemPermissionToml,
     cwd: &Path,
     entries: &mut Vec<FileSystemSandboxEntry>,
-    deny_read_patterns: &mut Vec<String>,
     startup_warnings: &mut Vec<String>,
 ) -> io::Result<()> {
     match permission {
@@ -147,12 +144,16 @@ fn compile_filesystem_permission(
                     Some(_) => false,
                 };
                 if has_glob && can_compile_as_pattern {
-                    let pattern = compile_scoped_deny_read_pattern(path, subpath, *access, cwd)?;
-                    if !deny_read_patterns
-                        .iter()
-                        .any(|existing| existing == &pattern)
-                    {
-                        deny_read_patterns.push(pattern);
+                    let entry = FileSystemSandboxEntry {
+                        path: FileSystemPath::Pattern {
+                            pattern: compile_scoped_filesystem_pattern(
+                                path, subpath, *access, cwd,
+                            )?,
+                        },
+                        access: *access,
+                    };
+                    if !entries.iter().any(|existing| existing == &entry) {
+                        entries.push(entry);
                     }
                 } else {
                     entries.push(FileSystemSandboxEntry {
@@ -214,7 +215,7 @@ fn compile_scoped_filesystem_path(
     Ok(FileSystemPath::Path { path })
 }
 
-fn compile_scoped_deny_read_pattern(
+fn compile_scoped_filesystem_pattern(
     path: &str,
     subpath: &str,
     access: FileSystemAccessMode,

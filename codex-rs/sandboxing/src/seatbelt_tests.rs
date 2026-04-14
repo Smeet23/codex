@@ -7,7 +7,7 @@ use super::create_seatbelt_command_args_for_policies;
 use super::dynamic_network_policy;
 use super::macos_dir_params;
 use super::normalize_path_for_sandbox;
-use super::seatbelt_regex_for_deny_read_pattern;
+use super::seatbelt_regex_for_unreadable_glob;
 use super::unix_socket_dir_params;
 use super::unix_socket_policy;
 use codex_protocol::permissions::FileSystemAccessMode;
@@ -230,9 +230,9 @@ fn explicit_unreadable_paths_are_excluded_from_readable_roots() {
 }
 
 #[test]
-fn deny_read_globstar_slash_matches_zero_or_more_directories() {
-    let regex = seatbelt_regex_for_deny_read_pattern("/tmp/repo/**/*.env")
-        .expect("glob pattern should compile");
+fn unreadable_globstar_slash_matches_zero_or_more_directories() {
+    let regex =
+        seatbelt_regex_for_unreadable_glob("/tmp/repo/**/*.env").expect("glob should compile");
     let regex = regex_lite::Regex::new(&regex).expect("regex should compile");
 
     assert!(regex.is_match("/tmp/repo/.env"));

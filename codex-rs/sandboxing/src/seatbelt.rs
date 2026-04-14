@@ -356,16 +356,18 @@ fn build_seatbelt_access_policy(
     }
 }
 
-fn build_seatbelt_deny_read_pattern_policy(
+fn build_seatbelt_unreadable_glob_policy(
     file_system_sandbox_policy: &FileSystemSandboxPolicy,
+    cwd: &Path,
 ) -> String {
-    if file_system_sandbox_policy.deny_read_patterns().is_empty() {
+    let unreadable_globs = file_system_sandbox_policy.get_unreadable_globs_with_cwd(cwd);
+    if unreadable_globs.is_empty() {
         return String::new();
     }
 
     let mut policy_components = Vec::new();
-    for pattern in file_system_sandbox_policy.deny_read_patterns() {
-        let Some(regex) = seatbelt_regex_for_deny_read_pattern(pattern) else {
+    for pattern in unreadable_globs {
+        let Some(regex) = seatbelt_regex_for_unreadable_glob(&pattern) else {
             continue;
         };
         let regex = escape_seatbelt_regex(&regex);
@@ -376,7 +378,7 @@ fn build_seatbelt_deny_read_pattern_policy(
     policy_components.join("\n")
 }
 
-fn seatbelt_regex_for_deny_read_pattern(pattern: &str) -> Option<String> {
+fn seatbelt_regex_for_unreadable_glob(pattern: &str) -> Option<String> {
     if pattern.is_empty() {
         return None;
     }
@@ -568,7 +570,8 @@ pub fn create_seatbelt_command_args_for_policies(
         dynamic_network_policy_for_network(network_sandbox_policy, enforce_managed_network, &proxy);
 
     let include_platform_defaults = file_system_sandbox_policy.include_platform_defaults();
-    let deny_read_policy = build_seatbelt_deny_read_pattern_policy(file_system_sandbox_policy);
+    let deny_read_policy =
+        build_seatbelt_unreadable_glob_policy(file_system_sandbox_policy, sandbox_policy_cwd);
     let mut policy_sections = vec![
         MACOS_SEATBELT_BASE_POLICY.to_string(),
         file_read_policy,

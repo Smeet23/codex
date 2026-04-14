@@ -646,7 +646,7 @@ fn default_permissions_profile_populates_runtime_sandbox_policy() -> std::io::Re
 }
 
 #[test]
-fn project_root_glob_none_compiles_to_deny_read_pattern() -> std::io::Result<()> {
+fn project_root_glob_none_compiles_to_filesystem_pattern_entry() -> std::io::Result<()> {
     let codex_home = TempDir::new()?;
     let cwd = TempDir::new()?;
     std::fs::write(cwd.path().join(".git"), "gitdir: nowhere")?;
@@ -680,12 +680,17 @@ fn project_root_glob_none_compiles_to_deny_read_pattern() -> std::io::Result<()>
         codex_home.path().to_path_buf(),
     )?;
 
-    assert_eq!(
+    assert!(
         config
             .permissions
             .file_system_sandbox_policy
-            .deny_read_patterns,
-        vec![format!("{}/**/*.env", cwd.path().display())]
+            .entries
+            .contains(&FileSystemSandboxEntry {
+                path: FileSystemPath::Pattern {
+                    pattern: format!("{}/**/*.env", cwd.path().display()),
+                },
+                access: FileSystemAccessMode::None,
+            })
     );
     assert!(
         !config
@@ -699,7 +704,7 @@ fn project_root_glob_none_compiles_to_deny_read_pattern() -> std::io::Result<()>
                     value: FileSystemSpecialPath::ProjectRoots { subpath: Some(subpath) },
                 } if subpath == std::path::Path::new("**/*.env")
             )),
-        "glob should compile to a deny_read pattern, not a literal filesystem entry"
+        "glob should compile to a filesystem pattern entry, not a literal filesystem entry"
     );
     Ok(())
 }
