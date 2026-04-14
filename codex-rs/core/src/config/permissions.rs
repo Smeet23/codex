@@ -57,12 +57,12 @@ pub(crate) fn compile_permission_profile(
                 missing_filesystem_entries_warning(profile_name),
             );
         } else {
-            if cfg!(target_os = "linux") {
-                for pattern in linux_glob_pattern_warning_paths(filesystem) {
+            if cfg!(any(target_os = "linux", target_os = "windows")) {
+                for pattern in unsupported_read_write_glob_paths(filesystem) {
                     push_warning(
                         startup_warnings,
                         format!(
-                            "Filesystem glob `{pattern}` uses `read` or `write` access, which is not fully supported by Linux sandboxing. Use an exact path or trailing `/**` subtree rule instead. `none` deny-read globs are supported."
+                            "Filesystem glob `{pattern}` uses `read` or `write` access, which is not fully supported by this platform's sandboxing. Use an exact path or trailing `/**` subtree rule instead. `none` deny-read globs are supported."
                         ),
                     );
                 }
@@ -301,7 +301,7 @@ fn compile_read_write_glob_path(path: &str, access: FileSystemAccessMode) -> io:
     ))
 }
 
-fn linux_glob_pattern_warning_paths(filesystem: &FilesystemPermissionsToml) -> Vec<String> {
+fn unsupported_read_write_glob_paths(filesystem: &FilesystemPermissionsToml) -> Vec<String> {
     let mut patterns = Vec::new();
     for (path, permission) in &filesystem.entries {
         match permission {

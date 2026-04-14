@@ -223,7 +223,7 @@ fn network_toml_overlays_unix_socket_permissions_by_path() {
 }
 
 #[test]
-fn linux_glob_pattern_warnings_skip_deny_read_and_trailing_subpaths() {
+fn read_write_glob_warnings_skip_deny_read_and_trailing_subpaths() {
     let filesystem = FilesystemPermissionsToml {
         entries: BTreeMap::from([
             (
@@ -246,7 +246,7 @@ fn linux_glob_pattern_warnings_skip_deny_read_and_trailing_subpaths() {
     };
 
     assert_eq!(
-        linux_glob_pattern_warning_paths(&filesystem),
+        unsupported_read_write_glob_paths(&filesystem),
         vec![
             "/tmp/**/*.log".to_string(),
             ":project_roots/src/**/*.rs".to_string()
